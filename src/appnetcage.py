@@ -248,13 +248,24 @@ def rule_name_for(name):
     ts = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
     return f"{RULE_PREFIX}{ts}_{name}"
 
+def parse_rule_fields(rn):
+    """Return (display_name, direction, exe_tag) for a rule name.
+    New format: 'AppBlock_<ts>_<name>~<out|in>~<exe>'; legacy names yield ('', '') for dir/exe.
+    '~' is used because '|' is illegal in netsh rule names; exe tags are sanitized
+    to never contain '~', so rsplit('~', 2) recovers the three fields unambiguously."""
+    base, direction, exe = rn, "", ""
+    parts = rn.rsplit("~", 2)
+    if len(parts) == 3 and parts[1] in ("out", "in") and parts[2].lower().endswith(".exe") and "~" not in parts[2]:
+        base, direction, exe = parts
+    m = _RULE_TS_RE.match(base)
+    if m: return m.group(2), direction, exe
+    m = _RULE_OLD_RE.match(base)
+    if m: return m.group(1), direction, exe
+    return base, direction, exe
+
 def parse_rule_name(rn):
-    """Return display name. Accepts new 'AppBlock_<ts>_<name>' and legacy 'AppBlock_<name>'."""
-    m = _RULE_TS_RE.match(rn)
-    if m: return m.group(2)
-    m = _RULE_OLD_RE.match(rn)
-    if m: return m.group(1)
-    return rn
+    """Return display name. Accepts 'AppBlock_<ts>_<name>[~<dir>~<exe>]' and legacy 'AppBlock_<name>'."""
+    return parse_rule_fields(rn)[0]
 
 def get_blocked_rules():
     """Return [(rule_name, display_name)] for all AppBlock_ rules."""
@@ -271,13 +282,18 @@ def block_program(name, exe_path):
         return False, [], 0
     all_exes = find_all_exes(exe_path)
     # drop any existing rules for this program (new or legacy naming) to stay idempotent
-    for old_rn, disp in get_blocked_rules():
-        if disp == name:
-            run_cmd(["netsh","advfirewall","firewall","delete","rule",f"name={old_rn}"])
-    rule_name = rule_name_for(name)
-    ok_count = 0; blocked_exes = []; rc_last = -1
+    for old_rn in sorted(set(r for r, disp in get_blocked_rules() if disp == name)):
+        run_cmd(["netsh","advfirewall","firewall","delete","rule",f"name={old_rn}"])
+    base = rule_name_for(name)  # AppBlock_<ts>_<name>, shared batch prefix
+    ok_count = 0; blocked_exes = []; rc_last = -1; used_tags = set()
     for exe in all_exes:
+        stem, ext = os.path.splitext(os.path.basename(exe))
+        stem = stem.replace("~", "_"); ext = ext.replace("~", "_")
+        tag = stem + ext; n = 2
+        while tag in used_tags: tag = f"{stem}#{n}{ext}"; n += 1
+        used_tags.add(tag)
         for d in ["out","in"]:
+            rule_name = f"{base}~{d}~{tag}"
             out, rc = run_cmd2(["netsh","advfirewall","firewall","add","rule",
                 f"name={rule_name}",f"dir={d}","action=block",
                 f"program={exe}","enable=yes","profile=any"])
@@ -285,17 +301,16 @@ def block_program(name, exe_path):
             if "\u786e\u5b9a" in out or "ok" in out.lower(): ok_count += 1
         blocked_exes.append(exe)
     ok = ok_count > 0
-    log_action("block", name, rule_name, ok, f"rules_ok={ok_count} rc_last={rc_last} exe={exe_path}")
+    log_action("block", name, base, ok, f"rules_ok={ok_count} rc_last={rc_last} exe={exe_path}")
     return ok, blocked_exes, ok_count
 
 def unblock_program(name):
     ok_any = False
-    for rn, disp in get_blocked_rules():
-        if disp == name:
-            out, rc = run_cmd2(["netsh","advfirewall","firewall","delete","rule",f"name={rn}"])
-            ok = "\u786e\u5b9a" in out or "ok" in out.lower()
-            log_action("unblock", name, rn, ok, f"rc={rc}")
-            ok_any = ok_any or ok
+    for rn in sorted(set(r for r, disp in get_blocked_rules() if disp == name)):
+        out, rc = run_cmd2(["netsh","advfirewall","firewall","delete","rule",f"name={rn}"])
+        ok = "\u786e\u5b9a" in out or "ok" in out.lower()
+        log_action("unblock", name, rn, ok, f"rc={rc}")
+        ok_any = ok_any or ok
     return ok_any
 
 def get_blocked_programs():
@@ -376,7 +391,9 @@ h1{font-size:20px;color:#1a1a2e}
 #cleanup-list{flex:1;overflow-y:auto;padding:8px 18px}
 .cleanup-item{display:flex;align-items:center;gap:10px;padding:7px 4px;border-bottom:1px solid #f2f2f2;font-size:13px;cursor:pointer}
 .cleanup-item input{flex-shrink:0}
-.ci-prog{flex:1;word-break:break-all}
+.ci-prog{flex:1;word-break:break-all;display:flex;flex-direction:column;line-height:1.35}
+.ci-exe{color:#888;font-size:11px}
+.ci-cnt{color:#e67e22;font-size:11px;flex-shrink:0}
 .ci-ts{color:#999;font-family:Consolas,monospace;font-size:12px;flex-shrink:0}
 .cleanup-empty{padding:24px;text-align:center;color:#999}
 .cleanup-foot{padding:12px 18px;border-top:1px solid #eee;display:flex;gap:10px;justify-content:flex-end}
@@ -459,8 +476,8 @@ function api(url,opts){opts=opts||{};opts.headers=Object.assign({},opts.headers|
 const API='';
 
 const T={
-zh:{cleanupBtn:'🧹 清理规则',rulesHint:n=>`检测到 ${n} 条现存封禁规则 · 查看`,rulesHint0:'✓ 无残留封禁规则',cleanupTitle:'封禁规则管理',cleanupNone:'没有封禁规则',cleanupSelectAll:'全选',cleanupDelete:'删除选中',cleanupDeleteAll:'全部清除',cleanupConfirm:n=>`确定删除 ${n} 条规则？相关程序的网络将恢复。`,cleanupDone:n=>`已删除 ${n} 条规则`,noToken:'请从工具自动打开的浏览器窗口访问（无有效会话）',connLost:'⚠ 服务连接中断，正在自动重连…（长时间未恢复请重新打开工具）',connBack:'✓ 服务连接已恢复',title:'\u{1f6e1}\uFE0F AppNetCage',search:'\u641c\u7d22\u7a0b\u5e8f...',selectAll:'\u5168\u9009',selectNone:'\u5168\u4e0d\u9009',block:'\u{1f512} \u5c01\u7981\u9009\u4e2d',unblock:'\u{1f513} \u89e3\u9664\u5c01\u7981',shutdown:'\u274C \u5173\u95ed\u5de5\u5177',langBtn:'English',tabAll:'\u{1f4e6} \u5168\u90e8\u7a0b\u5e8f',tabDesktop:'\u{1f5a5}\uFE0F \u684c\u9762\u5feb\u6377\u65b9\u5f0f',logTitle:'\u{1f4cb} \u8fd0\u884c\u65e5\u5fd7',logClear:'\u6e05\u7a7a',ready:'\u5c31\u7eea',loaded:n=>`\u5df2\u52a0\u8f7d ${n} \u4e2a\u7a0b\u5e8f`,loadedDetail:(n,d,b)=>`\u5df2\u52a0\u8f7d ${n} \u4e2a\u7a0b\u5e8f\uff08\u684c\u9762: ${d}\uff09\uff0c${b} \u4e2a\u5df2\u5c01\u7981`,status:(s,b,t2)=>`\u5df2\u9009 ${s} \u4e2a | \u5df2\u5c01\u7981 ${b} \u4e2a | \u5171 ${t2} \u4e2a`,confirmShutdown:n=>`确定关闭工具？\n已封禁的 ${n} 条规则会保留，断网仍生效。`,shutdownMsg:'\u5de5\u5177\u5df2\u5173\u95ed\u3002',selectFirstBlock:'\u8bf7\u5148\u9009\u62e9\u8981\u5c01\u7981\u7684\u7a0b\u5e8f',selectFirstUnblock:'\u8bf7\u5148\u9009\u62e9\u8981\u89e3\u9664\u7684\u7a0b\u5e8f',blocking:'\u6b63\u5728\u5c01\u7981\uff0c\u8bf7\u7a0d\u5019...',unblocking:'\u6b63\u5728\u89e3\u9664\u5c01\u7981...',closing:'\u6b63\u5728\u5173\u95ed...',blockDone:n=>`\u5c01\u7981\u5b8c\u6210\uff1a\u6210\u529f ${n} \u6761\u89c4\u5219`,blockDoneFail:(o,f)=>`\u5c01\u7981\u5b8c\u6210\uff1a\u6210\u529f ${o}\uff0c\u5931\u8d25 ${f}`,blockDoneSkip:(o,s)=>`\u5c01\u7981\u5b8c\u6210\uff1a\u6210\u529f ${o}\uff0c\u8df3\u8fc7 ${s}\uff08\u5df2\u5c01\u7981\uff09`,unblockDone:n=>`\u89e3\u9664\u5b8c\u6210\uff1a\u6062\u590d ${n} \u6761\u89c4\u5219`,sepBlock:'\u2501\u2501\u2501 \u5f00\u59cb\u5c01\u7981 \u2501\u2501\u2501',sepUnblock:'\u2501\u2501\u2501 \u89e3\u9664\u5c01\u7981 \u2501\u2501\u2501',fwOn:'\u2713 \u9632\u706b\u5899\u5df2\u5f00\u542f\uff0c\u9ed8\u8ba4\u7b56\u7565: \u5165\u7ad9\u5141\u8bb8+\u51fa\u7ad9\u5141\u8bb8',skipBlocked:(n,c)=>`\u23ED \u8df3\u8fc7\uff08\u5df2\u5c01\u7981\uff09: ${n}\uff08${c} \u6761\u89c4\u5219\uff09`,skipUnblocked:n=>`\u23ED \u8df3\u8fc7\uff08\u672a\u5c01\u7981\uff09: ${n}`,noPath:n=>`\u274C \u627e\u4e0d\u5230\u7a0b\u5e8f\u8def\u5f84: ${n}`,blockEntry:(n,c)=>`  \u5c01\u7981: ${n}\uff08${c} \u6761\u89c4\u5219\uff09`,blockExe:n=>`    \u251C\u2500 ${n}`,unblockExe:n=>`    \u251C\u2500 ${n}`,delEntry:n=>`  \u5220\u9664\u89c4\u5219: ${n}`,okEntry:n=>`  \u2705 \u6210\u529f: ${n}`,okUnblock:(n,c)=>`  \u2705 \u5df2\u89e3\u9664: ${n}\uff08${c} \u6761\u89c4\u5219\uff09`,failEntry:n=>`  \u274C \u5931\u8d25: ${n}`,doneBlock:(o,s,f)=>`\u2501\u2501\u2501 \u5b8c\u6210: \u6210\u529f ${o} \u6761\u89c4\u5219, \u8df3\u8fc7 ${s} \u6761\u89c4\u5219, \u5931\u8d25 ${f} \u6761\u89c4\u5219 \u2501\u2501\u2501`,doneUnblock:(o,s,f)=>`\u2501\u2501\u2501 \u5b8c\u6210: \u6210\u529f ${o} \u6761\u89c4\u5219, \u8df3\u8fc7 ${s} \u6761\u89c4\u5219, \u5931\u8d25 ${f} \u6761\u89c4\u5219 \u2501\u2501\u2501`},
-en:{cleanupBtn:'🧹 Cleanup Rules',rulesHint:n=>`${n} block rule(s) active · View`,rulesHint0:'✓ No block rules',cleanupTitle:'Block Rules',cleanupNone:'No block rules',cleanupSelectAll:'Select All',cleanupDelete:'Delete Selected',cleanupDeleteAll:'Delete All',cleanupConfirm:n=>`Delete ${n} rule(s)? Network will be restored for those programs.`,cleanupDone:n=>`Deleted ${n} rule(s)`,noToken:'Please use the browser window opened by the tool (no valid session).',connLost:'⚠ Connection lost, reconnecting... (restart the tool if this persists)',connBack:'✓ Connection restored',title:'\u{1f6e1}\uFE0F AppNetCage',search:'Search programs...',selectAll:'Select All',selectNone:'Deselect All',block:'\u{1f512} Block Selected',unblock:'\u{1f513} Unblock',shutdown:'\u274C Close Tool',langBtn:'\u7b80\u4f53\u4e2d\u6587',tabAll:'\u{1f4e6} All Programs',tabDesktop:'\u{1f5a5}\uFE0F Desktop Shortcuts',logTitle:'\u{1f4cb} Activity Log',logClear:'Clear',ready:'Ready',loaded:n=>`Loaded ${n} programs`,loadedDetail:(n,d,b)=>`Loaded ${n} programs (desktop: ${d}), ${b} blocked`,status:(s,b,t2)=>`${s} selected | ${b} blocked | ${t2} total`,confirmShutdown:n=>`Close this tool?\n${n} block rule(s) will STAY active after closing.`,shutdownMsg:'Tool closed.',selectFirstBlock:'Please select programs to block first',selectFirstUnblock:'Please select programs to unblock first',blocking:'Blocking, please wait...',unblocking:'Unblocking...',closing:'Closing...',blockDone:n=>`Blocked: ${n} rules created`,blockDoneFail:(o,f)=>`Blocked: ${o} succeeded, ${f} failed`,blockDoneSkip:(o,s)=>`Blocked: ${o} succeeded, ${s} skipped`,unblockDone:n=>`Unblocked: ${n} rules removed`,sepBlock:'\u2501\u2501\u2501 Block \u2501\u2501\u2501',sepUnblock:'\u2501\u2501\u2501 Unblock \u2501\u2501\u2501',fwOn:'\u2713 Firewall enabled, default policy: allow in/out',skipBlocked:(n,c)=>`\u23ED Skipped (already blocked): ${n} (${c} rules)`,skipUnblocked:n=>`\u23ED Skipped (not blocked): ${n}`,noPath:n=>`\u274C Path not found: ${n}`,blockEntry:(n,c)=>`  Block: ${n} (${c} rules)`,blockExe:n=>`    \u251C\u2500 ${n}`,unblockExe:n=>`    \u251C\u2500 ${n}`,delEntry:n=>`  Delete rules: ${n}`,okEntry:n=>`  \u2705 Success: ${n}`,okUnblock:(n,c)=>`  \u2705 Unblocked: ${n} (${c} rules)`,failEntry:n=>`  \u274C Failed: ${n}`,doneBlock:(o,s,f)=>`\u2501\u2501\u2501 Done: ${o} rules OK, ${s} skipped, ${f} failed \u2501\u2501\u2501`,doneUnblock:(o,s,f)=>`\u2501\u2501\u2501 Done: ${o} rules OK, ${s} skipped, ${f} failed \u2501\u2501\u2501`}
+zh:{cleanupBtn:'🧹 清理规则',rulesHint:n=>`检测到 ${n} 条现存封禁规则 · 查看`,rulesHint0:'✓ 无残留封禁规则',cleanupTitle:'封禁规则管理',cleanupNone:'没有封禁规则',cleanupSelectAll:'全选',cleanupDelete:'删除选中',cleanupDeleteAll:'全部清除',cleanupConfirm:n=>`确定删除 ${n} 条规则？相关程序的网络将恢复。`,cleanupDone:n=>`已删除 ${n} 条规则`,dirIn:' · 入站',dirOut:' · 出站',legacyRule:'旧规则（无明细）',noToken:'请从工具自动打开的浏览器窗口访问（无有效会话）',connLost:'⚠ 服务连接中断，正在自动重连…（长时间未恢复请重新打开工具）',connBack:'✓ 服务连接已恢复',title:'\u{1f6e1}\uFE0F AppNetCage',search:'\u641c\u7d22\u7a0b\u5e8f...',selectAll:'\u5168\u9009',selectNone:'\u5168\u4e0d\u9009',block:'\u{1f512} \u5c01\u7981\u9009\u4e2d',unblock:'\u{1f513} \u89e3\u9664\u5c01\u7981',shutdown:'\u274C \u5173\u95ed\u5de5\u5177',langBtn:'English',tabAll:'\u{1f4e6} \u5168\u90e8\u7a0b\u5e8f',tabDesktop:'\u{1f5a5}\uFE0F \u684c\u9762\u5feb\u6377\u65b9\u5f0f',logTitle:'\u{1f4cb} \u8fd0\u884c\u65e5\u5fd7',logClear:'\u6e05\u7a7a',ready:'\u5c31\u7eea',loaded:n=>`\u5df2\u52a0\u8f7d ${n} \u4e2a\u7a0b\u5e8f`,loadedDetail:(n,d,b)=>`\u5df2\u52a0\u8f7d ${n} \u4e2a\u7a0b\u5e8f\uff08\u684c\u9762: ${d}\uff09\uff0c${b} \u4e2a\u5df2\u5c01\u7981`,status:(s,b,t2)=>`\u5df2\u9009 ${s} \u4e2a | \u5df2\u5c01\u7981 ${b} \u4e2a | \u5171 ${t2} \u4e2a`,confirmShutdown:n=>`确定关闭工具？\n已封禁的 ${n} 条规则会保留，断网仍生效。`,shutdownMsg:'\u5de5\u5177\u5df2\u5173\u95ed\u3002',selectFirstBlock:'\u8bf7\u5148\u9009\u62e9\u8981\u5c01\u7981\u7684\u7a0b\u5e8f',selectFirstUnblock:'\u8bf7\u5148\u9009\u62e9\u8981\u89e3\u9664\u7684\u7a0b\u5e8f',blocking:'\u6b63\u5728\u5c01\u7981\uff0c\u8bf7\u7a0d\u5019...',unblocking:'\u6b63\u5728\u89e3\u9664\u5c01\u7981...',closing:'\u6b63\u5728\u5173\u95ed...',blockDone:n=>`\u5c01\u7981\u5b8c\u6210\uff1a\u6210\u529f ${n} \u6761\u89c4\u5219`,blockDoneFail:(o,f)=>`\u5c01\u7981\u5b8c\u6210\uff1a\u6210\u529f ${o}\uff0c\u5931\u8d25 ${f}`,blockDoneSkip:(o,s)=>`\u5c01\u7981\u5b8c\u6210\uff1a\u6210\u529f ${o}\uff0c\u8df3\u8fc7 ${s}\uff08\u5df2\u5c01\u7981\uff09`,unblockDone:n=>`\u89e3\u9664\u5b8c\u6210\uff1a\u6062\u590d ${n} \u6761\u89c4\u5219`,sepBlock:'\u2501\u2501\u2501 \u5f00\u59cb\u5c01\u7981 \u2501\u2501\u2501',sepUnblock:'\u2501\u2501\u2501 \u89e3\u9664\u5c01\u7981 \u2501\u2501\u2501',fwOn:'\u2713 \u9632\u706b\u5899\u5df2\u5f00\u542f\uff0c\u9ed8\u8ba4\u7b56\u7565: \u5165\u7ad9\u5141\u8bb8+\u51fa\u7ad9\u5141\u8bb8',skipBlocked:(n,c)=>`\u23ED \u8df3\u8fc7\uff08\u5df2\u5c01\u7981\uff09: ${n}\uff08${c} \u6761\u89c4\u5219\uff09`,skipUnblocked:n=>`\u23ED \u8df3\u8fc7\uff08\u672a\u5c01\u7981\uff09: ${n}`,noPath:n=>`\u274C \u627e\u4e0d\u5230\u7a0b\u5e8f\u8def\u5f84: ${n}`,blockEntry:(n,c)=>`  \u5c01\u7981: ${n}\uff08${c} \u6761\u89c4\u5219\uff09`,blockExe:n=>`    \u251C\u2500 ${n}`,unblockExe:n=>`    \u251C\u2500 ${n}`,delEntry:n=>`  \u5220\u9664\u89c4\u5219: ${n}`,okEntry:n=>`  \u2705 \u6210\u529f: ${n}`,okUnblock:(n,c)=>`  \u2705 \u5df2\u89e3\u9664: ${n}\uff08${c} \u6761\u89c4\u5219\uff09`,failEntry:n=>`  \u274C \u5931\u8d25: ${n}`,doneBlock:(o,s,f)=>`\u2501\u2501\u2501 \u5b8c\u6210: \u6210\u529f ${o} \u6761\u89c4\u5219, \u8df3\u8fc7 ${s} \u6761\u89c4\u5219, \u5931\u8d25 ${f} \u6761\u89c4\u5219 \u2501\u2501\u2501`,doneUnblock:(o,s,f)=>`\u2501\u2501\u2501 \u5b8c\u6210: \u6210\u529f ${o} \u6761\u89c4\u5219, \u8df3\u8fc7 ${s} \u6761\u89c4\u5219, \u5931\u8d25 ${f} \u6761\u89c4\u5219 \u2501\u2501\u2501`},
+en:{cleanupBtn:'🧹 Cleanup Rules',rulesHint:n=>`${n} block rule(s) active · View`,rulesHint0:'✓ No block rules',cleanupTitle:'Block Rules',cleanupNone:'No block rules',cleanupSelectAll:'Select All',cleanupDelete:'Delete Selected',cleanupDeleteAll:'Delete All',cleanupConfirm:n=>`Delete ${n} rule(s)? Network will be restored for those programs.`,cleanupDone:n=>`Deleted ${n} rule(s)`,dirIn:' (in)',dirOut:' (out)',legacyRule:'legacy rule (no detail)',noToken:'Please use the browser window opened by the tool (no valid session).',connLost:'⚠ Connection lost, reconnecting... (restart the tool if this persists)',connBack:'✓ Connection restored',title:'\u{1f6e1}\uFE0F AppNetCage',search:'Search programs...',selectAll:'Select All',selectNone:'Deselect All',block:'\u{1f512} Block Selected',unblock:'\u{1f513} Unblock',shutdown:'\u274C Close Tool',langBtn:'\u7b80\u4f53\u4e2d\u6587',tabAll:'\u{1f4e6} All Programs',tabDesktop:'\u{1f5a5}\uFE0F Desktop Shortcuts',logTitle:'\u{1f4cb} Activity Log',logClear:'Clear',ready:'Ready',loaded:n=>`Loaded ${n} programs`,loadedDetail:(n,d,b)=>`Loaded ${n} programs (desktop: ${d}), ${b} blocked`,status:(s,b,t2)=>`${s} selected | ${b} blocked | ${t2} total`,confirmShutdown:n=>`Close this tool?\n${n} block rule(s) will STAY active after closing.`,shutdownMsg:'Tool closed.',selectFirstBlock:'Please select programs to block first',selectFirstUnblock:'Please select programs to unblock first',blocking:'Blocking, please wait...',unblocking:'Unblocking...',closing:'Closing...',blockDone:n=>`Blocked: ${n} rules created`,blockDoneFail:(o,f)=>`Blocked: ${o} succeeded, ${f} failed`,blockDoneSkip:(o,s)=>`Blocked: ${o} succeeded, ${s} skipped`,unblockDone:n=>`Unblocked: ${n} rules removed`,sepBlock:'\u2501\u2501\u2501 Block \u2501\u2501\u2501',sepUnblock:'\u2501\u2501\u2501 Unblock \u2501\u2501\u2501',fwOn:'\u2713 Firewall enabled, default policy: allow in/out',skipBlocked:(n,c)=>`\u23ED Skipped (already blocked): ${n} (${c} rules)`,skipUnblocked:n=>`\u23ED Skipped (not blocked): ${n}`,noPath:n=>`\u274C Path not found: ${n}`,blockEntry:(n,c)=>`  Block: ${n} (${c} rules)`,blockExe:n=>`    \u251C\u2500 ${n}`,unblockExe:n=>`    \u251C\u2500 ${n}`,delEntry:n=>`  Delete rules: ${n}`,okEntry:n=>`  \u2705 Success: ${n}`,okUnblock:(n,c)=>`  \u2705 Unblocked: ${n} (${c} rules)`,failEntry:n=>`  \u274C Failed: ${n}`,doneBlock:(o,s,f)=>`\u2501\u2501\u2501 Done: ${o} rules OK, ${s} skipped, ${f} failed \u2501\u2501\u2501`,doneUnblock:(o,s,f)=>`\u2501\u2501\u2501 Done: ${o} rules OK, ${s} skipped, ${f} failed \u2501\u2501\u2501`}
 };
 
 function t(key,...args){const fn=T[lang][key];return typeof fn==='function'?fn(...args):fn}
@@ -625,9 +642,17 @@ function _fmtTs(rn){
 function renderCleanupList(list){
   const box=document.getElementById('cleanup-list');
   if(!list.length){box.innerHTML='<div class="cleanup-empty">'+t('cleanupNone')+'</div>';return}
-  box.innerHTML=list.map(r=>
-    '<label class="cleanup-item"><input type="checkbox" value="'+r.rule_name.replace(/"/g,'&quot;')+'" checked><span class="ci-prog">'+r.program+'</span><span class="ci-ts">'+_fmtTs(r.rule_name)+'</span></label>'
-  ).join('');
+  const groups=new Map();
+  for(const r of list){
+    if(!groups.has(r.rule_name))groups.set(r.rule_name,{rule_name:r.rule_name,program:r.program,dir:r.dir||'',exe:r.exe||'',count:0});
+    groups.get(r.rule_name).count++;
+  }
+  box.innerHTML=[...groups.values()].map(g=>{
+    const dirTxt=g.dir?(g.dir==='out'?t('dirOut'):t('dirIn')):'';
+    const detail=g.exe?(g.exe+dirTxt):t('legacyRule');
+    const cnt=g.count>1?('<span class="ci-cnt">\u00d7'+g.count+'</span>'):'';
+    return '<label class="cleanup-item"><input type="checkbox" data-count="'+g.count+'" value="'+g.rule_name.replace(/"/g,'&quot;')+'" checked><span class="ci-prog"><span class="ci-name">'+g.program+'</span><span class="ci-exe">'+detail+'</span></span>'+cnt+'<span class="ci-ts">'+_fmtTs(g.rule_name)+'</span></label>';
+  }).join('');
 }
 async function openCleanup(){
   try{
@@ -641,9 +666,11 @@ async function openCleanup(){
 function closeCleanup(){document.getElementById('cleanup-modal').style.display='none'}
 function cleanupSelAll(){document.querySelectorAll('#cleanup-list input').forEach(i=>i.checked=true)}
 async function doCleanup(all){
-  let names=all?null:[...document.querySelectorAll('#cleanup-list input:checked')].map(i=>i.value);
+  const boxes=[...document.querySelectorAll('#cleanup-list input:checked')];
+  const realCount=boxes.reduce((s,i)=>s+(+i.dataset.count||1),0);
+  let names=all?null:boxes.map(i=>i.value);
   if(!all&&!(names&&names.length)){showToast(t('cleanupNone'),'warning');return}
-  if(!confirm(t('cleanupConfirm',all?(window._rules||[]).length:names.length)))return;
+  if(!confirm(t('cleanupConfirm',all?(window._rules||[]).length:realCount)))return;
   try{
     const body=all?{all:true}:{rule_names:names};
     const r=await api('/api/cleanup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -724,7 +751,10 @@ class Handler(SimpleHTTPRequestHandler):
                 blocked = sorted(get_blocked_programs())
                 self._json({"all": all_data, "desktop": desktop_data, "blocked": blocked})
             elif self.path == "/api/rules":
-                rules = [{"rule_name": rn, "program": disp} for rn, disp in get_blocked_rules()]
+                rules = []
+                for rn, disp in get_blocked_rules():
+                    _, rule_dir, rule_exe = parse_rule_fields(rn)
+                    rules.append({"rule_name": rn, "program": disp, "dir": rule_dir, "exe": rule_exe})
                 self._json({"rules": rules})
             elif self.path == "/api/beat":
                 # Long-lived keepalive: an OPEN request IS the "browser page
@@ -827,18 +857,21 @@ class Handler(SimpleHTTPRequestHandler):
                         "rules_ok":rules_ok,"rules_skip":rules_skip,"rules_fail":rules_fail})
 
         elif self.path == "/api/cleanup":
-            rmap = dict(get_blocked_rules())
+            all_rules = get_blocked_rules()
+            share = {}
+            for rn, disp in all_rules: share[rn] = share.get(rn, 0) + 1
+            rmap = dict(all_rules)
             if data.get("all"):
-                targets = list(rmap.keys())
+                targets = list(dict.fromkeys(rmap.keys()))
             else:
-                targets = [rn for rn in data.get("rule_names", []) if rn in rmap]
-            deleted = []
+                targets = list(dict.fromkeys(rn for rn in data.get("rule_names", []) if rn in rmap))
+            deleted = []; count = 0
             for rn in targets:
                 out, rc = run_cmd2(["netsh","advfirewall","firewall","delete","rule",f"name={rn}"])
                 ok = "\u786e\u5b9a" in out or "ok" in out.lower()
                 log_action("cleanup", rmap.get(rn, "?"), rn, ok, f"rc={rc}")
-                if ok: deleted.append(rn)
-            self._json({"deleted": deleted, "count": len(deleted)})
+                if ok: deleted.append(rn); count += share.get(rn, 1)
+            self._json({"deleted": deleted, "count": count})
 
         elif self.path == "/api/shutdown":
             self._json({"ok": True})

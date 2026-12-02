@@ -132,31 +132,94 @@ def get_installed_programs():
 
 _icon_cache = {}
 
+def _frame_hicon(path, shil):
+    # real frame from system image list: 4=SHIL_JUMBO(256px), 3=SHIL_EXTRALARGE(48px)
+    try:
+        import ctypes
+        from ctypes import wintypes
+        class _GUID(ctypes.Structure):
+            _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD), ("Data4", ctypes.c_ubyte * 8)]
+        class _SHFILEINFO(ctypes.Structure):
+            _fields_ = [("hIcon", wintypes.HICON), ("iIcon", ctypes.c_int), ("dwAttributes", wintypes.DWORD), ("szDisplayName", wintypes.WCHAR * 260), ("szTypeName", wintypes.WCHAR * 80)]
+        shell32 = ctypes.windll.shell32
+        shell32.SHGetFileInfoW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.UINT]
+        shell32.SHGetFileInfoW.restype = wintypes.HANDLE
+        shell32.SHGetImageList.argtypes = [ctypes.c_int, ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p)]
+        shell32.SHGetImageList.restype = ctypes.c_long
+        sfi = _SHFILEINFO()
+        if not shell32.SHGetFileInfoW(path, 0, ctypes.byref(sfi), ctypes.sizeof(sfi), 0x4000): return None
+        iid = _GUID(0x46EB5926, 0x582E, 0x4017, (0x9F, 0xDF, 0xE8, 0x99, 0x8D, 0xAA, 0x09, 0x50))
+        himl = ctypes.c_void_p()
+        if shell32.SHGetImageList(shil, ctypes.byref(iid), ctypes.byref(himl)) != 0 or not himl.value: return None
+        c32 = ctypes.windll.comctl32
+        c32.ImageList_GetIcon.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint]
+        c32.ImageList_GetIcon.restype = wintypes.HICON
+        return c32.ImageList_GetIcon(himl.value, sfi.iIcon, 1) or None
+    except: return None
+
+def _draw_icon_bmp(hicon, size):
+    # consumes hicon; returns (bmp file bytes, content span y, content span x) on white canvas
+    import win32gui, win32ui, win32con, win32api, tempfile, os
+    hdc_screen = win32gui.GetDC(0)
+    hdc = win32ui.CreateDCFromHandle(hdc_screen)
+    bmp = win32ui.CreateBitmap()
+    bmp.CreateCompatibleBitmap(hdc, size, size)
+    hdc2 = hdc.CreateCompatibleDC()
+    hdc2.SelectObject(bmp)
+    brush = win32gui.CreateSolidBrush(win32api.RGB(255,255,255))
+    win32gui.FillRect(hdc2.GetHandleOutput(), (0,0,size,size), brush)
+    win32gui.DeleteObject(brush)
+    win32gui.DrawIconEx(hdc2.GetHandleOutput(), 0, 0, hicon, size, size, 0, None, win32con.DI_NORMAL)
+    raw = bmp.GetBitmapBits(True)
+    fd, bmp_path = tempfile.mkstemp(suffix=".bmp"); os.close(fd)
+    bmp.SaveBitmapFile(hdc2, bmp_path)
+    with open(bmp_path, "rb") as f: data = f.read()
+    try: os.remove(bmp_path)
+    except: pass
+    win32gui.DestroyIcon(hicon)
+    hdc2.DeleteDC(); hdc.DeleteDC(); win32gui.ReleaseDC(0, hdc_screen)
+    span_y = span_x = 0
+    try:
+        stride = len(raw) // size; pp = max(3, stride // size)
+        ff = b"\xff" * size
+        rows = []; first = -1; last = -1
+        for y in range(size):
+            row = raw[y*stride:(y+1)*stride]
+            if row[0::pp] == ff and row[1::pp] == ff and row[2::pp] == ff: continue
+            if first < 0: first = y
+            last = y; rows.append(row)
+        span_y = (last - first + 1) if first >= 0 else 0
+        if rows and span_y < size * 0.35:
+            min_x = size; max_x = -1
+            for row in rows:
+                for x in range(size):
+                    o = x * pp
+                    if row[o] != 255 or row[o+1] != 255 or row[o+2] != 255:
+                        if x < min_x: min_x = x
+                        if x > max_x: max_x = x
+            span_x = (max_x - min_x + 1) if max_x >= 0 else 0
+    except: pass
+    return data, span_y, span_x
+
 def get_icon_base64(path):
     if path in _icon_cache: return _icon_cache[path]
     try:
-        import win32gui, win32ui, win32con, win32api, base64, tempfile
+        import base64, win32gui
+        # best real frame first: jumbo 256 (sharp at any DPI), then extralarge 48 (true 48px);
+        # degenerate frames (small icon pasted into a big canvas) are skipped via content-span guard
+        for shil, size in ((4, 256), (3, 48)):
+            hicon = _frame_hicon(path, shil)
+            if not hicon: continue
+            data, span_y, span_x = _draw_icon_bmp(hicon, size)
+            if span_y >= size * 0.35 or span_x >= size * 0.35:
+                _icon_cache[path] = base64.b64encode(data).decode()
+                return _icon_cache[path]
         large, small = win32gui.ExtractIconEx(path, 0, 1)
         hicon = large[0] if large else None
         if not hicon: _icon_cache[path] = None; return None
-        size = 256
-        hdc_screen = win32gui.GetDC(0)
-        hdc = win32ui.CreateDCFromHandle(hdc_screen)
-        bmp = win32ui.CreateBitmap()
-        bmp.CreateCompatibleBitmap(hdc, size, size)
-        hdc2 = hdc.CreateCompatibleDC()
-        hdc2.SelectObject(bmp)
-        brush = win32gui.CreateSolidBrush(win32api.RGB(255,255,255))
-        win32gui.FillRect(hdc2.GetHandleOutput(), (0,0,size,size), brush)
-        win32gui.DeleteObject(brush)
-        win32gui.DrawIconEx(hdc2.GetHandleOutput(), 0, 0, hicon, size, size, 0, None, win32con.DI_NORMAL)
-        bmp_path = os.path.join(tempfile.gettempdir(), "appblock_icon.bmp")
-        bmp.SaveBitmapFile(hdc2, bmp_path)
-        win32gui.DestroyIcon(hicon)
-        hdc2.DeleteDC(); hdc.DeleteDC(); win32gui.ReleaseDC(0, hdc_screen)
-        with open(bmp_path, "rb") as f: b64 = base64.b64encode(f.read()).decode()
-        _icon_cache[path] = b64
-        return b64
+        data, _sy, _sx = _draw_icon_bmp(hicon, 48)
+        _icon_cache[path] = base64.b64encode(data).decode()
+        return _icon_cache[path]
     except: _icon_cache[path] = None; return None
 
 def find_all_exes(main_exe):

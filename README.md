@@ -66,8 +66,11 @@ local page.
   disappears when the tool exits would be useless). The UI warns you at shutdown
   how many rules stay active, shows a running hint of active rules, and offers a
   **Cleanup Rules** panel to review and delete them (individually or all).
-- **Watchdog exit**: the process terminates itself 15 seconds after the last UI
-  request instead of lingering forever in the background
+- **Watchdog exit**: closing the tab behaves like the **Close Tool** button —
+  the page says goodbye on unload and the process exits a few seconds later
+  (rules stay; an F5 reload cancels it and keeps working). If the browser
+  crashes or vanishes without goodbye, the process terminates itself 60
+  minutes after the last client connection instead of lingering forever.
 
 ## How it works
 
@@ -154,6 +157,7 @@ requests without it are answered `401`. The HTML page itself is unauthenticated
 | POST | `/api/unblock` | `{"names": ["Foo", ...]}` | `{"results", "events", "rules_ok", "rules_skip", "rules_fail"}` | Deletes the `AppBlock_` rules |
 | POST | `/api/cleanup` | `{"rule_names": [...]}` or `{"all": true}` | `{"deleted": [...], "count"}` | Deletes selected / all `AppBlock_` rules |
 | POST | `/api/shutdown` | — | `{"ok": true}` | Stops the tool after replying |
+| POST | `/api/bye` | — | `{"ok": true}` | Page is unloading (tab closed): the tool exits shortly after, like `shutdown` |
 
 `events` is a stream of typed toast messages (`info` / `warn` / `err` / `ok`)
 with i18n keys, so the UI can render each event in the active language.
@@ -211,9 +215,10 @@ netsh advfirewall firewall delete rule name="AppBlock_Foo"
 
 Or simply use the **Blocked** tab and click **Unblock**.
 
-**Where did the tool go?** By design it exits 15 seconds after the last page
-interaction (watchdog), and the page offers an explicit shutdown as well. It is
-not meant to run resident.
+**Where did the tool go?** By design closing the tab (or the Close Tool
+button) stops the process a few seconds later, and after a browser crash the
+watchdog stops it 60 minutes after the last client connection. Rules always
+stay. It is not meant to run resident.
 
 ## Action log
 

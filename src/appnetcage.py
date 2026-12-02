@@ -11,6 +11,7 @@ from socketserver import ThreadingMixIn
 RULE_PREFIX = "AppBlock_"
 PORT = 18765
 EXIT_IDLE_SEC = int(os.environ.get("APPNETCAGE_EXIT_IDLE_SEC", "3600"))  # self-exit 60 min after the last client connection closes; env override for testing
+EXIT_BYE_SEC = int(os.environ.get("APPNETCAGE_EXIT_BYE_SEC", "5"))  # exit this many seconds after the page says goodbye (tab close), unless a new request cancels; env override for testing
 
 def is_admin():
     try: return ctypes.windll.shell32.IsUserAnAdmin()
@@ -708,6 +709,14 @@ async function beatLoop(){
     await new Promise(res=>setTimeout(res,2000));
   }
 }
+// Tab close == "Close Tool": say goodbye on unload (keepalive fetch still
+// delivers after the page starts tearing down); an F5 reload re-requests
+// within a second and cancels the exit server-side. e.persisted means the
+// page went to the back/forward cache and may come back — not a real unload.
+window.addEventListener('pagehide',function(e){
+  if(e.persisted)return;
+  try{api('/api/bye',{method:'POST',keepalive:true})}catch(e){}
+});
 </script>
 </body>
 </html>"""
@@ -715,6 +724,7 @@ async function beatLoop(){
 # ---- token auth (B): one-time URL token exchanged for a session token, memory only ----
 URL_TOKEN = None      # one-time, from URL fragment; burned after first exchange
 SESSION_TOKEN = None  # per-process session token, required on every /api call
+BYE_AT = [None]       # set when the page announces unload (/api/bye); any new request clears it
 
 def _issue_session():
     global SESSION_TOKEN
@@ -769,7 +779,7 @@ class Handler(SimpleHTTPRequestHandler):
                     while True:
                         self.wfile.write(b": ping\n\n")
                         self.wfile.flush()
-                        time.sleep(10)
+                        time.sleep(2)  # quick dead-socket detection on tab close
                 except Exception:
                     pass  # client went away: wrapper drops in_flight, watchdog starts grace
                 return
@@ -800,6 +810,15 @@ class Handler(SimpleHTTPRequestHandler):
             return
 
         if not self._auth_ok(): return self._deny()
+
+        if self.path == "/api/bye":
+            # The page is unloading (tab / window closed or navigating away):
+            # same intent as the "Close Tool" button — exit shortly, keep the
+            # rules. A new request within EXIT_BYE_SEC (e.g. an F5 reload)
+            # clears this and the watchdog stays put.
+            BYE_AT[0] = time.time()
+            self._json({"ok": True})
+            return
 
         if self.path == "/api/block":
             ensure_firewall_on()
@@ -901,29 +920,41 @@ if __name__ == "__main__":
     in_flight = [0]
     orig_GET = Handler.do_GET
     def _wg(self):
+        BYE_AT[0] = None  # any live request means the page is still around
         last_heartbeat[0] = time.time(); in_flight[0] += 1
         try: orig_GET(self)
         finally: in_flight[0] -= 1; last_heartbeat[0] = time.time()
     Handler.do_GET = _wg
     orig_POST = Handler.do_POST
     def _wp(self):
+        BYE_AT[0] = None  # any live request means the page is still around
         last_heartbeat[0] = time.time(); in_flight[0] += 1
         try: orig_POST(self)
         finally: in_flight[0] -= 1; last_heartbeat[0] = time.time()
     Handler.do_POST = _wp
     def watchdog():
-        # Self-exit only after every client connection has been gone for
-        # EXIT_IDLE_SEC. The long-lived /api/beat request doubles as the
-        # alive signal (in_flight > 0) while a page is open. A large
-        # wall-clock jump means the system was suspended: restart the grace
-        # period so the browser can reconnect after resume.
+        # Two self-exit paths, both keeping the firewall rules (same end state
+        # as the page's "Close Tool" button):
+        #  * the page said goodbye (/api/bye on tab close): exit after
+        #    EXIT_BYE_SEC unless a new request arrives first (an F5 reload
+        #    re-requests within a second and cancels the exit);
+        #  * nothing connected at all for EXIT_IDLE_SEC (browser crashed): the
+        #    long-lived /api/beat request doubles as the "page is here" signal
+        #    (in_flight > 0), so this only fires once every connection is gone.
+        # A large wall-clock jump means the system was suspended: restart the
+        # grace periods so the browser can reconnect after resume.
         last_tick = time.time()
         while True:
-            time.sleep(5)
+            time.sleep(1)
             now = time.time()
             if now - last_tick > 30:
                 last_heartbeat[0] = now  # system was suspended: restart grace
+                BYE_AT[0] = None
             last_tick = now
+            if (BYE_AT[0] is not None and in_flight[0] == 0
+                    and now - BYE_AT[0] > EXIT_BYE_SEC
+                    and now - last_heartbeat[0] > EXIT_BYE_SEC):
+                os._exit(0)  # page closed: same as the Close Tool button
             if in_flight[0] == 0 and now - last_heartbeat[0] > EXIT_IDLE_SEC:
                 os._exit(0)
     threading.Thread(target=watchdog, daemon=True).start()

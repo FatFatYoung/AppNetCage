@@ -303,8 +303,6 @@ h1{font-size:20px;color:#1a1a2e}
 .log-ok{color:#2e7d32}.log-err{color:#c62828}.log-warn{color:#e65100}
 .log-sep{color:#999;border-top:1px solid #e8e8e8;margin:8px 0;padding-top:8px;font-weight:bold}
 
-.rules-hint{display:block;margin:0 20px 12px;padding:8px 14px;background:#fff8e1;border:1px solid #ffe082;border-radius:8px;font-size:13px;color:#b26a00;cursor:pointer}
-.rules-hint:hover{background:#fff3cd}
 #cleanup-modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:10000;align-items:center;justify-content:center}
 .cleanup-box{background:#fff;border-radius:12px;width:540px;max-width:92vw;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 12px 40px rgba(0,0,0,.25)}
 .cleanup-head{padding:14px 18px;border-bottom:1px solid #eee;display:flex;justify-content:space-between;align-items:center;font-weight:bold}
@@ -346,7 +344,6 @@ h1{font-size:20px;color:#1a1a2e}
   </div>
   <div class="grid-wrap"><div class="grid" id="grid"></div></div>
 </div>
-<div id="rules-hint" style="display:none" onclick="openCleanup()"></div>
 <div id="cleanup-modal">
   <div class="cleanup-box">
     <div class="cleanup-head"><span id="cleanup-title"></span><button onclick="closeCleanup()">&#10005;</button></div>
@@ -416,7 +413,7 @@ function applyLang(){
   el('tab-desktop').textContent=t('tabDesktop');
   el('log-title').textContent=t('logTitle');
   el('log-clear').textContent=t('logClear');
-  el('btn-cleanup').textContent=t('cleanupBtn');
+  el('btn-cleanup').textContent=window._ruleCount?(t('cleanupBtn')+' ('+window._ruleCount+')'):t('cleanupBtn');
   el('cleanup-title').textContent=t('cleanupTitle');
   el('cleanup-selall').textContent=t('cleanupSelectAll');
   el('cleanup-del').textContent=t('cleanupDelete');
@@ -550,8 +547,8 @@ async function refreshRulesHint(){
   try{
     const r=await api('/api/rules');const d=await r.json();
     const n=(d.rules||[]).length;window._ruleCount=n;
-    const h=document.getElementById('rules-hint');
-    if(h){h.textContent=n?t('rulesHint',n):t('rulesHint0');h.style.display='block'}
+    const b=document.getElementById('btn-cleanup');
+    if(b){b.textContent=n?(t('cleanupBtn')+' ('+n+')'):t('cleanupBtn');b.style.borderColor=n?'#e67e22':'';b.style.color=n?'#e67e22':''}
   }catch(e){}
 }
 function _fmtTs(rn){
@@ -569,6 +566,7 @@ async function openCleanup(){
   try{
     const r=await api('/api/rules');const d=await r.json();
     window._rules=d.rules||[];
+    if(!window._rules.length){showToast(t('cleanupNone'),'warning');return}
     renderCleanupList(window._rules);
     document.getElementById('cleanup-modal').style.display='flex';
   }catch(e){showToast('Error: '+e.message,'error')}

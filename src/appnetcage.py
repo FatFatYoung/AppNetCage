@@ -680,6 +680,8 @@ async function doCleanup(all){
     const d=await r.json();
     renderEvents(d.events);
     log(t('doneCleanup',d.count||0,d.rules_fail||0),'sep');
+    if(d.still_blocked)blocked=new Set(d.still_blocked);
+    render();
     showToast(t('cleanupDone',d.count||0),'success');
     closeCleanup();refreshRulesHint();
   }catch(e){showToast('Error: '+e.message,'error')}
@@ -907,7 +909,8 @@ class Handler(SimpleHTTPRequestHandler):
                 events.append({"type":"ok" if ok_any else "err",
                                "key":"okEntry" if ok_any else "failEntry","name":prog})
             self._json({"deleted": deleted, "count": count, "events": events,
-                        "rules_ok": count, "rules_fail": rules_fail})
+                        "rules_ok": count, "rules_fail": rules_fail,
+                        "still_blocked": sorted(get_blocked_programs())})
 
         elif self.path == "/api/shutdown":
             self._json({"ok": True})

@@ -7,10 +7,11 @@ click Block, and Windows Firewall rules are created for it — inbound and
 outbound — so that program can no longer talk to anything, while everything
 else on the machine keeps working. Click Unblock to release it.
 
-The management interface is a web page served by the tool itself on
-`http://127.0.0.1:18765`. It never leaves the loopback interface, needs no
-internet connection, and ships in two languages: English and Simplified
-Chinese.
+The management interface is a web page served by the tool itself on a random
+loopback port (`http://127.0.0.1:<port>`). It never leaves the loopback
+interface, needs no internet connection, and ships in two languages: English
+and Simplified Chinese. Access is protected by a one-time token: the tool opens
+your browser with the token attached, and every API call must carry it.
 
 No drivers. No proxies. No background service. Just firewall rules and a
 local page.
@@ -39,7 +40,10 @@ local page.
 
 ### Web UI
 
-- Served on `http://127.0.0.1:18765` — **loopback only**, never exposed to the network
+- Served on a random loopback port — **loopback only**, never exposed to the network
+- **Token-protected**: a one-time token is passed via the URL fragment (never
+  sent in `Referer`, never logged) and exchanged for a session token; API calls
+  without it are rejected with `401`
 - Bilingual: **English / Simplified Chinese**, switchable in the page
 - Two program views: **Desktop** (quick picks) and **All programs**
 - Live status: which programs are currently caged
@@ -52,8 +56,16 @@ local page.
   require it) and refuses to run without it
 - **Firewall is checked first**: all three profiles (domain / private / public)
   are enabled before any rule is written, so blocking cannot silently do nothing
-- **Auditable rule naming**: every rule is named `AppBlock_<program>`, so you can
-  always see what the tool did — `netsh advfirewall firewall show rule name=all`
+- **Auditable rule naming**: every rule is named
+  `AppBlock_<YYYYMMDDTHHMMSS>_<program>` (sortable timestamp, no special
+  characters), so you can always see what the tool did and when —
+  `netsh advfirewall firewall show rule name=all`. Legacy `AppBlock_<program>`
+  rules from v1.0.0 are still recognized and manageable.
+- **Rules outlive the tool**: firewall rules are **persistent** — closing the
+  tool or rebooting does NOT lift a block. This is by design (a block that
+  disappears when the tool exits would be useless). The UI warns you at shutdown
+  how many rules stay active, shows a running hint of active rules, and offers a
+  **Cleanup Rules** panel to review and delete them (individually or all).
 - **Watchdog exit**: the process terminates itself 15 seconds after the last UI
   request instead of lingering forever in the background
 
@@ -64,7 +76,7 @@ Blocking is implemented entirely with the built-in `netsh advfirewall` commands.
 When you block a program named `Foo` whose executable is `C:\Foo\foo.exe`:
 
 1. Windows Firewall is switched on for all profiles (if it was off).
-2. Any stale rules named `AppBlock_Foo` are deleted first (clean slate).
+2. Any stale rules for this program (any timestamp) are deleted first (clean slate).
 3. For every executable found in the program's directory, two rules are added:
 
    ```
@@ -75,9 +87,9 @@ When you block a program named `Foo` whose executable is `C:\Foo\foo.exe`:
 4. The UI reports exactly how many rules were created and which executables were
    covered.
 
-Unblocking deletes every rule named `AppBlock_Foo`. The "blocked" list in the UI
-is built by listing the firewall rules and collecting the `AppBlock_` names, so
-it always reflects the real firewall state — even if you edited rules by hand.
+Unblocking deletes every rule whose display name matches the program. The
+"blocked" list in the UI is built by listing the firewall rules and collecting
+the `AppBlock_` names, so it always reflects the real firewall state — even if you edited rules by hand.
 
 Because rules bind to a **specific executable path**, a copy of the program run
 from a different location is a different path and is not covered. Block the
@@ -100,8 +112,8 @@ python src\appnetcage.py
 On startup the tool:
 
 1. checks for Administrator rights (re-launches itself elevated if missing),
-2. starts the local web server on port `18765`,
-3. opens your default browser to `http://127.0.0.1:18765`.
+2. starts the local web server on an OS-assigned loopback port,
+3. opens your default browser to `http://127.0.0.1:<port>/#token=<one-time-token>`.
 
 ### Build a standalone exe
 
@@ -111,7 +123,7 @@ build.bat
 ```
 
 The result is `dist\AppNetCage.exe` — a single-file, windowed executable with an
-UAC admin manifest and a version resource (1.0.0.0). `build.bat` is safe to run
+UAC admin manifest and a version resource (1.1.0.0). `build.bat` is safe to run
 repeatedly; it never deletes previous build output beyond what PyInstaller
 itself replaces.
 
@@ -127,14 +139,20 @@ rules cannot be created. Then just use the page:
 
 ## HTTP API reference
 
-All endpoints are served on `http://127.0.0.1:18765` and return JSON (`utf-8`).
+All endpoints are served on `http://127.0.0.1:<port>` and return JSON (`utf-8`).
+Every `/api/*` call requires an `X-Token` header with the session token;
+requests without it are answered `401`. The HTML page itself is unauthenticated
+(it contains no data).
 
 | Method | Path | Payload | Response | Notes |
 |---|---|---|---|---|
 | GET | `/` | — | HTML | The web UI (also `/index.html`) |
+| POST | `/api/session` | `{"token": "<url-token>"}` | `{"session": "<session-token>"}` | One-time exchange: the URL token is burned after first use; a request carrying a valid `X-Token` re-confirms the session |
 | GET | `/api/programs` | — | `{"all": {...}, "desktop": {...}, "blocked": [...]}` | Program scan with icons; `blocked` is read live from the firewall |
+| GET | `/api/rules` | — | `{"rules": [{"rule_name", "program"}]}` | Raw `AppBlock_` firewall rules (for the Cleanup panel) |
 | POST | `/api/block` | `{"names": ["Foo", ...]}` | `{"results", "events", "rules_ok", "rules_skip", "rules_fail"}` | Creates `AppBlock_` rules for each program |
 | POST | `/api/unblock` | `{"names": ["Foo", ...]}` | `{"results", "events", "rules_ok", "rules_skip", "rules_fail"}` | Deletes the `AppBlock_` rules |
+| POST | `/api/cleanup` | `{"rule_names": [...]}` or `{"all": true}` | `{"deleted": [...], "count"}` | Deletes selected / all `AppBlock_` rules |
 | POST | `/api/shutdown` | — | `{"ok": true}` | Stops the tool after replying |
 
 `events` is a stream of typed toast messages (`info` / `warn` / `err` / `ok`)
@@ -148,7 +166,7 @@ the essentials:
 | Constant | Default | Meaning |
 |---|---|---|
 | `RULE_PREFIX` | `AppBlock_` | Prefix of every firewall rule the tool creates |
-| `PORT` | `18765` | Loopback port of the web UI |
+| `PORT` | `0` | Loopback port; `0` = OS-assigned random free port |
 
 Change them before building if you need different values.
 
@@ -171,11 +189,12 @@ AppNetCage/
 **The UAC prompt was declined.** The tool cannot create firewall rules without
 Administrator rights and will not run. Start it again and accept the prompt.
 
-**Port 18765 is already in use.** Another instance (or another program) holds
-the port. Close it, or edit `PORT` in `src/appnetcage.py` and rebuild.
+**The browser did not open.** Restart the tool — it opens the browser with the
+one-time access token attached. The page cannot be opened manually without that
+token (by design).
 
-**The browser did not open.** Open `http://127.0.0.1:18765` manually in any
-browser on the same machine.
+**The page says "no valid session".** The one-time URL token was already
+exchanged or is missing. Restart the tool to get a fresh one.
 
 **The program still reaches the internet after blocking.** Check that you
 blocked the executable that is actually running (the tool covers every exe in
@@ -196,6 +215,41 @@ Or simply use the **Blocked** tab and click **Unblock**.
 interaction (watchdog), and the page offers an explicit shutdown as well. It is
 not meant to run resident.
 
+## Action log
+
+Every block / unblock / cleanup action is appended to
+
+```
+%LOCALAPPDATA%\AppNetCage\appnetcage.log
+```
+
+with an ISO timestamp, action, program, rule name, result and the `netsh`
+return code. **This log is for self-checking only — it is not tamper-proof**
+(it lives in a user-writable directory). Do not treat it as an audit trail.
+
+## Rule lifecycle (read this once)
+
+1. Rules created by this tool are **persistent**: they survive tool exit and
+   reboots. A blocked program stays blocked until you unblock it or delete the
+   rules.
+2. The tool never creates rules on its own — every `AppBlock_` rule exists
+   because you (or someone with admin rights) blocked that program.
+3. The UI keeps you honest about it: a running hint shows how many rules are
+   active, the shutdown confirmation tells you how many will stay, and the
+   **Cleanup Rules** panel lets you review and delete them.
+4. To wipe everything by hand: `netsh advfirewall firewall show rule name=all`,
+   then delete each `AppBlock_` rule.
+
+## Project scope
+
+This tool stays small on purpose. The rule for adding anything:
+
+- **A feature is added only when it gets in the way during real use**
+  ("tripped over it"), not because it was requested or suggested.
+- **Bug fixes are not features** — bugs get fixed immediately.
+
+Everything else goes to the backlog and stays there.
+
 ## Third-party software
 
 AppNetCage stands on the following open-source software. Full notices —
@@ -211,7 +265,21 @@ third-party JavaScript.
 
 ## Changelog
 
-**v1.0.0 (Latest)**
+**v1.1.0 (Latest)**
+
+- Token-protected API: one-time URL fragment token exchanged for a session
+  token; `/api/*` calls without `X-Token` are rejected with `401`
+- Random OS-assigned loopback port (no more fixed-port conflicts)
+- **Cleanup Rules** panel: review and delete `AppBlock_` rules (selected or all),
+  with a running active-rules hint and an explicit shutdown warning
+- Rule names now carry a sortable timestamp: `AppBlock_<YYYYMMDDTHHMMSS>_<program>`
+  (legacy `AppBlock_<program>` rules remain manageable)
+- Persistent action log with `netsh` return codes at
+  `%LOCALAPPDATA%\AppNetCage\appnetcage.log` (self-check only)
+- Watchdog no longer kills in-flight requests (long blocks can no longer
+  self-terminate the tool)
+
+**v1.0.0**
 
 Initial release.
 

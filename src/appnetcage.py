@@ -4,12 +4,13 @@ __version__ = "1.1.0"
 """
 AppNetCage — 程序网络封禁工具（Web UI 中英双语版）
 """
-import os, sys, re, json, glob, ctypes, threading, secrets, datetime, subprocess, webbrowser, winreg
+import os, sys, re, json, glob, ctypes, threading, secrets, datetime, subprocess, webbrowser, winreg, time
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from socketserver import ThreadingMixIn
 
 RULE_PREFIX = "AppBlock_"
 PORT = 18765
+EXIT_IDLE_SEC = int(os.environ.get("APPNETCAGE_EXIT_IDLE_SEC", "3600"))  # self-exit 60 min after the last client connection closes; env override for testing
 
 def is_admin():
     try: return ctypes.windll.shell32.IsUserAnAdmin()
@@ -656,8 +657,8 @@ async function doShutdown(){
   document.body.innerHTML=`<h1 style="margin:40px;color:#888;">${t('shutdownMsg')}</h1>`;
 }
 
-(async()=>{if(await initAuth()){applyLang();loadPrograms();refreshRulesHint()}})();
-setInterval(()=>api('/api/programs').catch(()=>{}),5000);
+(async()=>{if(await initAuth()){applyLang();loadPrograms();refreshRulesHint();beatLoop()}})();
+async function beatLoop(){while(true){try{const r=await api('/api/beat');const rd=r.body.getReader();while(true){const s=await rd.read();if(s.done)break}}catch(e){}await new Promise(res=>setTimeout(res,2000))}}
 </script>
 </body>
 </html>"""
@@ -703,6 +704,23 @@ class Handler(SimpleHTTPRequestHandler):
             elif self.path == "/api/rules":
                 rules = [{"rule_name": rn, "program": disp} for rn, disp in get_blocked_rules()]
                 self._json({"rules": rules})
+            elif self.path == "/api/beat":
+                # Long-lived keepalive: an OPEN request IS the "browser page
+                # is still here" signal for the watchdog. Background-tab timer
+                # throttling and tab freeze cannot drop an established TCP
+                # stream, so the service survives while the page is open.
+                try:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    while True:
+                        self.wfile.write(b": ping\n\n")
+                        self.wfile.flush()
+                        time.sleep(10)
+                except Exception:
+                    pass  # client went away: wrapper drops in_flight, watchdog starts grace
+                return
             else:
                 self.send_response(404); self.end_headers()
         else:
@@ -839,8 +857,19 @@ if __name__ == "__main__":
         finally: in_flight[0] -= 1; last_heartbeat[0] = time.time()
     Handler.do_POST = _wp
     def watchdog():
+        # Self-exit only after every client connection has been gone for
+        # EXIT_IDLE_SEC. The long-lived /api/beat request doubles as the
+        # alive signal (in_flight > 0) while a page is open. A large
+        # wall-clock jump means the system was suspended: restart the grace
+        # period so the browser can reconnect after resume.
+        last_tick = time.time()
         while True:
-            time.sleep(3)
-            if time.time() - last_heartbeat[0] > 15 and in_flight[0] == 0: os._exit(0)
+            time.sleep(5)
+            now = time.time()
+            if now - last_tick > 30:
+                last_heartbeat[0] = now  # system was suspended: restart grace
+            last_tick = now
+            if in_flight[0] == 0 and now - last_heartbeat[0] > EXIT_IDLE_SEC:
+                os._exit(0)
     threading.Thread(target=watchdog, daemon=True).start()
     server.serve_forever()

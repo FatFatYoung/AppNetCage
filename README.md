@@ -57,15 +57,19 @@ local page.
 - **Firewall is checked first**: all three profiles (domain / private / public)
   are enabled before any rule is written, so blocking cannot silently do nothing
 - **Auditable rule naming**: every rule is named
-  `AppBlock_<YYYYMMDDTHHMMSS>_<program>` (sortable timestamp, no special
-  characters), so you can always see what the tool did and when —
-  `netsh advfirewall firewall show rule name=all`. Legacy `AppBlock_<program>`
-  rules from v1.0.0 are still recognized and manageable.
+  `AppBlock_<YYYYMMDDTHHMMSS>_<program>~<out|in>~<exe>` — a sortable
+  timestamp plus the program, the direction and the exact executable, so
+  each rule is individually identifiable in
+  `netsh advfirewall firewall show rule name=all` (`~` is the separator
+  because netsh rejects `|` in rule names; duplicate executable names get a
+  `#N` suffix). Legacy `AppBlock_<program>` rules from v1.0.0 are still
+  recognized and manageable.
 - **Rules outlive the tool**: firewall rules are **persistent** — closing the
   tool or rebooting does NOT lift a block. This is by design (a block that
   disappears when the tool exits would be useless). The UI warns you at shutdown
-  how many rules stay active, shows a running hint of active rules, and offers a
-  **Cleanup Rules** panel to review and delete them (individually or all).
+  how many rules stay active, keeps a running count of active rules on the
+  **Cleanup Rules** button, and offers that panel to review and delete them
+  (individually or all).
 - **Watchdog exit**: closing the tab behaves like the **Close Tool** button —
   the page says goodbye on unload and the process exits a few seconds later
   (rules stay; an F5 reload cancels it and keeps working). If the browser
@@ -83,8 +87,8 @@ When you block a program named `Foo` whose executable is `C:\Foo\foo.exe`:
 3. For every executable found in the program's directory, two rules are added:
 
    ```
-   netsh advfirewall firewall add rule name="AppBlock_Foo" dir=out action=block program="C:\Foo\foo.exe" enable=yes profile=any
-   netsh advfirewall firewall add rule name="AppBlock_Foo" dir=in  action=block program="C:\Foo\foo.exe" enable=yes profile=any
+   netsh advfirewall firewall add rule name="AppBlock_20261202T153000_Foo~out~foo.exe" dir=out action=block program="C:\Foo\foo.exe" enable=yes profile=any
+   netsh advfirewall firewall add rule name="AppBlock_20261202T153000_Foo~in~foo.exe"  dir=in  action=block program="C:\Foo\foo.exe" enable=yes profile=any
    ```
 
 4. The UI reports exactly how many rules were created and which executables were
@@ -138,7 +142,7 @@ rules cannot be created. Then just use the page:
 1. Open the **Desktop** or **All programs** tab.
 2. Select one or more programs.
 3. Click **Block**. Toasts show each rule as it is created.
-4. Verify on the **Blocked** tab; click **Unblock** to release anything.
+4. Verify the lock badges on the caged cards; click **Unblock** to release anything.
 
 ## HTTP API reference
 
@@ -152,10 +156,10 @@ requests without it are answered `401`. The HTML page itself is unauthenticated
 | GET | `/` | — | HTML | The web UI (also `/index.html`) |
 | POST | `/api/session` | `{"token": "<url-token>"}` | `{"session": "<session-token>"}` | One-time exchange: the URL token is burned after first use; a request carrying a valid `X-Token` re-confirms the session |
 | GET | `/api/programs` | — | `{"all": {...}, "desktop": {...}, "blocked": [...]}` | Program scan with icons; `blocked` is read live from the firewall |
-| GET | `/api/rules` | — | `{"rules": [{"rule_name", "program"}]}` | Raw `AppBlock_` firewall rules (for the Cleanup panel) |
+| GET | `/api/rules` | — | `{"rules": [{"rule_name", "program", "dir", "exe"}]}` | Raw `AppBlock_` firewall rules (for the Cleanup panel) |
 | POST | `/api/block` | `{"names": ["Foo", ...]}` | `{"results", "events", "rules_ok", "rules_skip", "rules_fail"}` | Creates `AppBlock_` rules for each program |
 | POST | `/api/unblock` | `{"names": ["Foo", ...]}` | `{"results", "events", "rules_ok", "rules_skip", "rules_fail"}` | Deletes the `AppBlock_` rules |
-| POST | `/api/cleanup` | `{"rule_names": [...]}` or `{"all": true}` | `{"deleted": [...], "count"}` | Deletes selected / all `AppBlock_` rules |
+| POST | `/api/cleanup` | `{"rule_names": [...]}` or `{"all": true}` | `{"deleted", "count", "events", "rules_ok", "rules_fail", "still_blocked"}` | Deletes selected / all `AppBlock_` rules; `still_blocked` lists the programs that keep at least one rule afterwards |
 | POST | `/api/shutdown` | — | `{"ok": true}` | Stops the tool after replying |
 | POST | `/api/bye` | — | `{"ok": true}` | Page is unloading (tab closed): the tool exits shortly after, like `shutdown` |
 
@@ -210,10 +214,10 @@ restarted before the rules were created.
 
 ```bat
 netsh advfirewall firewall show rule name=all
-netsh advfirewall firewall delete rule name="AppBlock_Foo"
+netsh advfirewall firewall delete rule name="<exact rule name from the listing>"
 ```
 
-Or simply use the **Blocked** tab and click **Unblock**.
+Or simply select the program and click **Unblock**.
 
 **Where did the tool go?** By design closing the tab (or the Close Tool
 button) stops the process a few seconds later, and after a browser crash the
@@ -239,9 +243,9 @@ return code. **This log is for self-checking only — it is not tamper-proof**
    rules.
 2. The tool never creates rules on its own — every `AppBlock_` rule exists
    because you (or someone with admin rights) blocked that program.
-3. The UI keeps you honest about it: a running hint shows how many rules are
-   active, the shutdown confirmation tells you how many will stay, and the
-   **Cleanup Rules** panel lets you review and delete them.
+3. The UI keeps you honest about it: the **Cleanup Rules** button shows how
+   many rules are active, the shutdown confirmation tells you how many will
+   stay, and that panel lets you review and delete them.
 4. To wipe everything by hand: `netsh advfirewall firewall show rule name=all`,
    then delete each `AppBlock_` rule.
 
@@ -276,13 +280,25 @@ third-party JavaScript.
   token; `/api/*` calls without `X-Token` are rejected with `401`
 - Random OS-assigned loopback port (no more fixed-port conflicts)
 - **Cleanup Rules** panel: review and delete `AppBlock_` rules (selected or all),
-  with a running active-rules hint and an explicit shutdown warning
-- Rule names now carry a sortable timestamp: `AppBlock_<YYYYMMDDTHHMMSS>_<program>`
-  (legacy `AppBlock_<program>` rules remain manageable)
+  with a running active-rules count on the button and an explicit shutdown
+  warning
+- Rule names now carry a sortable timestamp plus direction and executable:
+  `AppBlock_<YYYYMMDDTHHMMSS>_<program>~<out|in>~<exe>`, so every rule is
+  individually identifiable in the cleanup dialog (legacy `AppBlock_<program>`
+  rules remain manageable)
 - Persistent action log with `netsh` return codes at
   `%LOCALAPPDATA%\AppNetCage\appnetcage.log` (self-check only)
 - Watchdog no longer kills in-flight requests (long blocks can no longer
   self-terminate the tool)
+- Closing the browser tab now stops the tool like the **Close Tool** button
+  (rules stay; reloading the page cancels the exit)
+- The tool stays up while the page is open — a backgrounded browser tab no
+  longer trips the watchdog exit
+- Connection loss is announced by a persistent banner and reconnects
+  automatically
+- Cleanup reports per-rule detail in the activity log and refreshes the
+  caged badges immediately
+- Program icons are extracted at their real size (sharper at 256/48 px)
 
 **v1.0.0**
 

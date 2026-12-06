@@ -130,7 +130,7 @@ build.bat
 ```
 
 The result is `dist\AppNetCage.exe` — a single-file, windowed executable with an
-UAC admin manifest and a version resource (1.1.0.0). `build.bat` is safe to run
+UAC admin manifest and a version resource (1.2.0.0). `build.bat` is safe to run
 repeatedly; it never deletes previous build output beyond what PyInstaller
 itself replaces.
 
@@ -162,6 +162,7 @@ requests without it are answered `401`. The HTML page itself is unauthenticated
 | POST | `/api/cleanup` | `{"rule_names": [...]}` or `{"all": true}` | `{"deleted", "count", "events", "rules_ok", "rules_fail", "still_blocked"}` | Deletes selected / all `AppBlock_` rules; `still_blocked` lists the programs that keep at least one rule afterwards |
 | POST | `/api/shutdown` | — | `{"ok": true}` | Stops the tool after replying |
 | POST | `/api/bye` | — | `{"ok": true}` | Page is unloading (tab closed): the tool exits shortly after, like `shutdown` |
+| GET | `/api/update-check` | — | `{"ok", "update", "current", "latest", "url", "checked"}` | Checks GitHub Releases for a newer version (cached 1 h, offline-safe) |
 
 `events` is a stream of typed toast messages (`info` / `warn` / `err` / `ok`)
 with i18n keys, so the UI can render each event in the active language.
@@ -274,7 +275,14 @@ third-party JavaScript.
 
 ## Changelog
 
-**v1.1.0 (Latest)**
+**v1.2.0 (Latest)**
+
+- Check for Updates: the web UI checks GitHub Releases on load and shows an
+  "Update available" chip in the header when a newer version exists — click it
+  to open the release page. Offline-safe (silently skipped) and cached for
+  one hour.
+
+**v1.1.0**
 
 - Token-protected API: one-time URL fragment token exchanged for a session
   token; `/api/*` calls without `X-Token` are rejected with `401`

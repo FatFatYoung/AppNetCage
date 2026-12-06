@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 """
 AppNetCage — 程序网络封禁工具（Web UI 中英双语版）
 """
@@ -339,7 +339,9 @@ h1{font-size:20px;color:#1a1a2e}
 .btn:hover{background:#e8f0fe;border-color:#4a9eda}
 .btn-primary{background:#4a9eda;color:#fff;border-color:#4a9eda}
 .btn-primary:hover{background:#3a8ac8}
-.btn-lang{background:#f5f5f5;border-color:#ccc;font-size:12px;padding:7px 12px}
+.btn-upd{display:none;background:#fff3e0;border-color:#fb8c00;color:#e65100;font-size:12px;padding:7px 12px;text-decoration:none}
+  .btn-upd:hover{background:#ffe0b2;border-color:#ef6c00;text-decoration:none}
+  .btn-lang{background:#f5f5f5;border-color:#ccc;font-size:12px;padding:7px 12px}
 .btn-lang:hover{background:#e8f0fe;border-color:#4a9eda}
 .btn-sep{width:1px;height:28px;background:#d0d0d0;margin:0 4px}
 .status{font-size:13px;color:#888}
@@ -407,6 +409,7 @@ h1{font-size:20px;color:#1a1a2e}
     <div class="header-row">
       <h1 id="app-title"></h1>
       <div class="header-right">
+        <a class="btn btn-upd" id="btn-upd" target="_blank" rel="noopener"></a>
         <button class="btn btn-lang" id="btn-lang" onclick="toggleLang()"></button>
         <span class="status" id="status"></span>
       </div>
@@ -522,6 +525,21 @@ function showToast(msg,type){
   setTimeout(()=>d.remove(),3200);
 }
 
+async function checkUpdate(){
+  try{
+    const r=await api('/api/update-check');
+    if(!r.ok)return;
+    const d=await r.json();
+    if(d.update&&d.url){
+      const b=document.getElementById('btn-upd');
+      if(!b)return;
+      b.href=d.url;
+      b.textContent=lang==='zh'?('\u2b06 \u53d1\u73b0\u65b0\u7248 v'+d.latest):('\u2b06 Update v'+d.latest);
+      b.style.display='inline-block';
+      log(lang==='zh'?('\u2b06 \u53d1\u73b0\u65b0\u7248\u672c v'+d.latest+'\uff08\u5f53\u524d v'+d.current+'\uff09'):('\u2b06 Update available: v'+d.latest+' (current v'+d.current+')'),'sep');
+    }
+  }catch(e){}
+}
 async function loadPrograms(){
   const res=await api('/api/programs');
   const data=await res.json();
@@ -693,7 +711,7 @@ async function doShutdown(){
   document.body.innerHTML=`<h1 style="margin:40px;color:#888;">${t('shutdownMsg')}</h1>`;
 }
 
-(async()=>{if(await initAuth()){applyLang();loadPrograms();refreshRulesHint();beatLoop()}})();
+(async()=>{if(await initAuth()){applyLang();loadPrograms();refreshRulesHint();beatLoop();checkUpdate()}})();
 let _connDown=false;
 function setConn(down){
   if(down===_connDown)return;
@@ -736,6 +754,37 @@ def _issue_session():
     SESSION_TOKEN = secrets.token_urlsafe(32)
     return SESSION_TOKEN
 
+UPDATE_CACHE = {"at": 0.0, "data": None}
+
+
+def update_check():
+    # Check GitHub Releases for a newer version. Never raises, offline-safe.
+    # Successful results are cached for one hour.
+    import json as _json, re as _re, time as _time, urllib.request as _u
+    if UPDATE_CACHE["data"] is not None and _time.time() - UPDATE_CACHE["at"] < 3600:
+        return UPDATE_CACHE["data"]
+    out = {"ok": True, "update": False, "current": __version__, "latest": __version__, "url": "", "checked": False}
+    try:
+        req = _u.Request(
+            "https://api.github.com/repos/FatFatYoung/AppNetCage/releases/latest",
+            headers={"User-Agent": "AppNetCage/" + __version__, "Accept": "application/vnd.github+json"})
+        rel = _json.load(_u.urlopen(req, timeout=5))
+        latest = (rel.get("tag_name") or "").lstrip("vV")
+        def vt(s):
+            nums = _re.findall(r"\d+", s)
+            return tuple(int(x) for x in (nums + ["0"] * 4)[:4])
+        out["checked"] = True
+        if latest:
+            out["latest"] = latest
+            if vt(latest) > vt(__version__):
+                out["update"] = True
+                out["url"] = rel.get("html_url") or ""
+        UPDATE_CACHE.update({"at": _time.time(), "data": out})
+    except Exception:
+        pass  # offline or API error: report checked=false, cache nothing
+    return out
+
+
 class Handler(SimpleHTTPRequestHandler):
     def _auth_ok(self):
         return SESSION_TOKEN is not None and self.headers.get("X-Token", "") == SESSION_TOKEN
@@ -771,6 +820,8 @@ class Handler(SimpleHTTPRequestHandler):
                     _, rule_dir, rule_exe = parse_rule_fields(rn)
                     rules.append({"rule_name": rn, "program": disp, "dir": rule_dir, "exe": rule_exe})
                 self._json({"rules": rules})
+            elif self.path == "/api/update-check":
+                self._json(update_check())
             elif self.path == "/api/beat":
                 # Long-lived keepalive: an OPEN request IS the "browser page
                 # is still here" signal for the watchdog. Background-tab timer

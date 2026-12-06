@@ -162,7 +162,10 @@ requests without it are answered `401`. The HTML page itself is unauthenticated
 | POST | `/api/cleanup` | `{"rule_names": [...]}` or `{"all": true}` | `{"deleted", "count", "events", "rules_ok", "rules_fail", "still_blocked"}` | Deletes selected / all `AppBlock_` rules; `still_blocked` lists the programs that keep at least one rule afterwards |
 | POST | `/api/shutdown` | — | `{"ok": true}` | Stops the tool after replying |
 | POST | `/api/bye` | — | `{"ok": true}` | Page is unloading (tab closed): the tool exits shortly after, like `shutdown` |
-| GET | `/api/update-check` | — | `{"ok", "update", "current", "latest", "url", "checked"}` | Checks GitHub Releases for a newer version (cached 1 h, offline-safe) |
+| GET | `/api/update-check` | — | `{"ok", "state", "current", "latest", "notes", …}` | Update snapshot (`state`: idle/available/downloading/ready/installing/failed); kicks a background check on first use |
+| POST | `/api/update-download` | — | snapshot or `{"ok": false, "error"}` | Download the release exe and verify it (size + PE + FileVersion + SHA-256) |
+| POST | `/api/update-install` | — | snapshot | Hand the verified exe to an applier process: backup anchor, swap, health check, auto-rollback |
+| POST | `/api/update-skip` | `{"version": …}` | `{"ok": true}` | Skip a version (per-version skip list) |
 
 `events` is a stream of typed toast messages (`info` / `warn` / `err` / `ok`)
 with i18n keys, so the UI can render each event in the active language.
@@ -277,10 +280,15 @@ third-party JavaScript.
 
 **v1.2.0 (Latest)**
 
-- Check for Updates: the web UI checks GitHub Releases on load and shows an
-  "Update available" chip in the header when a newer version exists — click it
-  to open the release page. Offline-safe (silently skipped) and cached for
-  one hour.
+- Auto Update (same design as html-FileNest): the web UI detects new releases
+  (first check 30 s after start, then every 4 h; the page re-polls every 60 s)
+  and shows a banner + dialog with the release notes. "Download & Install"
+  streams the exe and verifies it (size + PE + FileVersion + SHA-256 strict
+  when published), swaps the exe in place and restarts — a separate applier
+  process keeps a backup anchor and rolls back automatically if the new
+  version fails its health check. Failures never touch the firewall rules;
+  offline is silently skipped. The version chip in the header is the manual
+  check entry; "Skip This Version" keeps a per-version skip list.
 
 **v1.1.0**
 

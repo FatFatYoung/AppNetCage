@@ -1,0 +1,12 @@
+[
+  {
+    "version": "1.1.0",
+    "date": "2026-12-03",
+    "notes": "## New features\n- **Token-protected API** - `POST /api/auth` exchanges a one-time URL fragment token for a session token; `/api/*` calls without `X-Token` are rejected (401)\n- **Random loopback port** - the server listens on a random OS-assigned port; the fixed port 18765 is no longer reserved (fixes port conflicts and local hijack exposure)\n- **Cleanup rules panel** - review and delete `AppBlock_` rules (selected or all) from the UI, with an active-rules count and an explicit shutdown warning\n- **Persistent action log** - one line per action with netsh return codes at `%LOCALAPPDATA%\\AppNetCage\\appnetcage.log` (self-check only)\n\n## Changed\n- Rule names carry a sortable timestamp plus direction and executable: `AppBlock_<YYYYMMDDTHHMMSS>_<program>~<out|in>~<exe>` - every rule is individually identifiable in the cleanup dialog (legacy rules remain manageable)\n- Closing the browser tab now stops the tool like the Close Tool button (rules stay; reloading the page cancels the exit)\n- The tool stays up while the page is open - a backgrounded tab no longer trips the exit, and requests in flight are never interrupted\n- Connection loss is announced by a persistent banner and reconnects aut"
+  },
+  {
+    "version": "1.0.0",
+    "date": "2026-12-01",
+    "notes": "## Changes\n\n- First release. Source-only package; build the exe with build.bat."
+  }
+]

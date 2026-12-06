@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AppNetCage — Per-App Network Blocker for Windows</title>
+<meta name="description" content="AppNetCage: a per-app network blocker for Windows with a local web UI. Pick an executable, click Block — Windows Firewall rules cut that program off from the network. Loopback-only, token-protected, no drivers or services.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛡️</text></svg>">
+<style>
+  :root {
+    --bg: #0b1220; --bg2: #0f172a; --card: #131c2e; --card2: #182338;
+    --text: #e6edf7; --muted: #94a3b8; --accent: #3b82f6; --accent2: #22c55e;
+    --border: #24304a; --code-bg: #0a101c;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    font-family: "Segoe UI", "Microsoft YaHei", -apple-system, sans-serif;
+    background: var(--bg); color: var(--text); line-height: 1.7;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+  /* header */
+  header {
+    position: sticky; top: 0; z-index: 50;
+    background: rgba(11, 18, 32, .88); backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+  }
+  .nav { display: flex; align-items: center; gap: 28px; height: 62px; }
+  .logo { font-weight: 700; font-size: 18px; color: var(--text); }
+  .logo:hover { text-decoration: none; }
+  .nav nav { display: flex; gap: 22px; margin-left: auto; flex-wrap: wrap; }
+  .nav nav a { color: var(--muted); font-size: 14.5px; }
+  .nav nav a:hover { color: var(--text); text-decoration: none; }
+
+  /* hero */
+  .hero {
+    background: radial-gradient(1100px 480px at 75% -10%, rgba(59, 130, 246, .22), transparent 60%),
+                radial-gradient(800px 420px at 12% 15%, rgba(34, 197, 94, .10), transparent 60%),
+                var(--bg);
+    padding: 88px 0 72px; text-align: center;
+  }
+  .hero h1 { font-size: 46px; letter-spacing: .5px; margin-bottom: 14px; }
+  .hero .sub { font-size: 20px; color: var(--muted); max-width: 720px; margin: 0 auto 10px; }
+  .badges { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin: 22px 0 30px; }
+  .badge {
+    border: 1px solid var(--border); background: var(--card);
+    padding: 5px 14px; border-radius: 999px; font-size: 13px; color: var(--muted);
+  }
+  .cta { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+  .btn {
+    display: inline-block; padding: 13px 30px; border-radius: 10px; font-size: 16px;
+    font-weight: 600; transition: transform .15s, box-shadow .15s;
+  }
+  .btn:hover { text-decoration: none; transform: translateY(-2px); }
+  .btn-primary {
+    background: linear-gradient(135deg, #2563eb, #3b82f6); color: #fff;
+    box-shadow: 0 8px 26px rgba(37, 99, 235, .35);
+  }
+  .btn-ghost { border: 1px solid var(--border); color: var(--text); background: var(--card); }
+  .sha { margin-top: 16px; font-size: 12.5px; color: var(--muted); font-family: Consolas, monospace; }
+  .sha b { color: var(--accent2); font-weight: 600; }
+
+  /* sections */
+  section { padding: 72px 0; }
+  section.alt { background: var(--bg2); }
+  h2 { font-size: 30px; margin-bottom: 8px; }
+  .lead { color: var(--muted); margin-bottom: 36px; max-width: 760px; }
+
+  /* feature grid */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 18px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    padding: 22px 22px 20px;
+  }
+  .card .ic { font-size: 26px; margin-bottom: 10px; }
+  .card h3 { font-size: 17px; margin-bottom: 6px; }
+  .card p { color: var(--muted); font-size: 14.5px; }
+
+  /* steps */
+  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
+  .step { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 24px; }
+  .step .n {
+    width: 34px; height: 34px; border-radius: 50%; background: var(--accent);
+    color: #fff; display: flex; align-items: center; justify-content: center;
+    font-weight: 700; margin-bottom: 12px;
+  }
+  .step h3 { font-size: 16.5px; margin-bottom: 6px; }
+  .step p { color: var(--muted); font-size: 14.5px; }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--border); border-radius: 10px;
+    padding: 16px 18px; overflow-x: auto; font-family: Consolas, monospace; font-size: 13.5px;
+    color: #7dd3fc; margin-top: 12px;
+  }
+
+  /* table */
+  table { width: 100%; border-collapse: collapse; background: var(--card); border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; padding: 13px 16px; border-bottom: 1px solid var(--border); font-size: 14.5px; }
+  th { background: var(--card2); color: var(--text); }
+  td { color: var(--muted); }
+  tr:last-child td { border-bottom: none; }
+
+  /* changelog */
+  details {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 16px 20px; margin-bottom: 12px;
+  }
+  details[open] { border-color: var(--accent); }
+  summary { cursor: pointer; font-weight: 600; font-size: 16px; list-style: none; display: flex; gap: 12px; align-items: center; }
+  summary::-webkit-details-marker { display: none; }
+  summary .date { color: var(--muted); font-size: 13px; font-weight: 400; margin-left: auto; }
+  details .notes { margin-top: 12px; color: var(--muted); font-size: 14.5px; white-space: pre-wrap; }
+
+  /* mirror */
+  .mirror-box {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 26px;
+  }
+  .mirror-box code {
+    background: var(--code-bg); border-radius: 6px; padding: 2px 8px; font-size: 13px;
+    font-family: Consolas, monospace; color: #7dd3fc;
+  }
+
+  footer {
+    border-top: 1px solid var(--border); padding: 36px 0; color: var(--muted); font-size: 14px;
+    background: var(--bg2);
+  }
+  footer .cols { display: flex; gap: 60px; flex-wrap: wrap; }
+  footer h4 { color: var(--text); font-size: 14.5px; margin-bottom: 10px; }
+  footer a { display: block; color: var(--muted); margin-bottom: 7px; }
+  .copy { margin-top: 26px; font-size: 13px; color: #64748b; }
+  .copy a { display: inline; margin: 0; color: inherit; }
+
+  @media (max-width: 640px) {
+    .hero h1 { font-size: 32px; }
+    .hero .sub { font-size: 16.5px; }
+    .nav nav { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="#">🛡️ AppNetCage</a>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#how">How It Works</a>
+      <a href="#download">Download</a>
+      <a href="#quickstart">Quick Start</a>
+      <a href="#security">Security</a>
+      <a href="#changelog">Changelog</a>
+      <a href="https://github.com/FatFatYoung/AppNetCage" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<div class="hero">
+  <div class="wrap">
+    <h1>AppNetCage</h1>
+    <p class="sub">Per-app network blocker for Windows — managed from a local web page.</p>
+    <p class="sub" style="font-size:15px">Pick an executable · Click Block · The program goes offline. No drivers, no proxies, no background service.</p>
+    <div class="badges">
+      <span class="badge">🪟 Windows x64</span>
+      <span class="badge">🧱 Windows Firewall</span>
+      <span class="badge">🆓 Free</span>
+      <span class="badge">🔒 Loopback-Only UI</span>
+      <span class="badge">Version <b id="v-text">…</b></span>
+    </div>
+    <div class="cta">
+      <a class="btn btn-primary" id="dl-btn" href="https://github.com/FatFatYoung/AppNetCage/releases" target="_blank" rel="noopener">⬇ Download Latest</a>
+      <a class="btn btn-ghost" href="https://github.com/FatFatYoung/AppNetCage#readme" target="_blank" rel="noopener">📖 Documentation</a>
+      <a class="btn btn-ghost" href="https://github.com/FatFatYoung/AppNetCage" target="_blank" rel="noopener">⭐ GitHub</a>
+    </div>
+    <div class="sha" id="sha-line">Loading SHA-256 checksum…</div>
+  </div>
+</div>
+
+<section id="features">
+  <div class="wrap">
+    <h2>Features</h2>
+    <p class="lead">Cut individual programs off from the network with real Windows Firewall rules — while everything else on the machine keeps working.</p>
+    <div class="grid">
+      <div class="card"><div class="ic">🚫</div><h3>One-Click Block & Unblock</h3><p>Select programs (batch supported) and click Block — one inbound and one outbound firewall rule per executable. Unblock deletes them again.</p></div>
+      <div class="card"><div class="ic">🧩</div><h3>Companion Executables Covered</h3><p>Launchers, updaters and helper processes in the same directory get rules too. Blocking is idempotent — already-blocked programs are skipped, never duplicated.</p></div>
+      <div class="card"><div class="ic">🔍</div><h3>Program Discovery</h3><p>Scans installed programs (registry) and desktop shortcuts, resolves the real executables behind them, and shows each program's icon in the page.</p></div>
+      <div class="card"><div class="ic">🌐</div><h3>Local Web UI</h3><p>Served on a random loopback port — never exposed to the network. Token-protected, English & Simplified Chinese, works fully offline.</p></div>
+      <div class="card"><div class="ic">🏷️</div><h3>Auditable Rule Names</h3><p>Every rule is named <code>AppBlock_<timestamp>_<program>~<out|in>~<exe></code> — sortable and individually identifiable in netsh. Legacy rules stay manageable.</p></div>
+      <div class="card"><div class="ic">🧹</div><h3>Cleanup Rules</h3><p>A live counter shows how many block rules are active; the cleanup panel reviews and deletes them individually or all at once.</p></div>
+      <div class="card"><div class="ic">📌</div><h3>Rules Outlive the Tool</h3><p>Blocks are persistent by design — they survive exit and reboot. Shutdown warns how many stay; every action is logged to <code>%LOCALAPPDATA%\AppNetCage\appnetcage.log</code>.</p></div>
+      <div class="card"><div class="ic">⬆️</div><h3>Check for Updates</h3><p>The page checks GitHub Releases on load and shows an update chip in the header when a newer version is available.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="how" class="alt">
+  <div class="wrap">
+    <h2>How It Works</h2>
+    <p class="lead">Blocking is implemented entirely with the built-in <code>netsh advfirewall</code> commands. Rules bind to exact executable paths, so every block is precise and reviewable.</p>
+    <pre>You (web page on 127.0.0.1, token-protected)
+    │   Block / Unblock / Cleanup
+    ▼
+AppNetCage.exe  ── discovers programs · extracts icons · names every rule
+    │   netsh advfirewall firewall add rule name="AppBlock_…_Foo~out~foo.exe" dir=out action=block program="C:\Foo\foo.exe"
+    ▼
+Windows Firewall — one inbound + one outbound rule per executable</pre>
+  </div>
+</section>
+
+<section id="download">
+  <div class="wrap">
+    <h2>Download</h2>
+    <p class="lead">Single file for Windows x64 — download and run. The UAC prompt is required: firewall rules need Administrator rights.</p>
+    <table>
+      <tr><th>File</th><th>Version</th><th>Size</th><th>SHA-256</th><th></th></tr>
+      <tr>
+        <td>AppNetCage.exe</td>
+        <td id="v-table">…</td>
+        <td id="size-table">…</td>
+        <td id="sha-table" style="font-family:Consolas,monospace;font-size:12px">…</td>
+        <td><a class="btn btn-primary" style="padding:8px 18px;font-size:14px" id="dl-table-btn" href="https://github.com/FatFatYoung/AppNetCage/releases" target="_blank" rel="noopener">Download</a></td>
+      </tr>
+    </table>
+  </div>
+</section>
+
+<section id="quickstart" class="alt">
+  <div class="wrap">
+    <h2>Quick Start</h2>
+    <p class="lead">Three steps — no command line required.</p>
+    <div class="steps">
+      <div class="step"><div class="n">1</div><h3>Download & Run</h3><p>Accept the UAC prompt — firewall rules require Administrator rights. The tool starts its local page and opens your browser to it.</p></div>
+      <div class="step"><div class="n">2</div><h3>Pick & Block</h3><p>Open the Desktop or All Programs tab, select one or more programs, click Block. Lock badges mark the caged ones; toasts report every rule created.</p></div>
+      <div class="step"><div class="n">3</div><h3>Stay in Control</h3><p>Blocks stay after closing (by design). Unblock releases a program; the Cleanup Rules panel reviews and deletes any <code>AppBlock_</code> rule.</p></div>
+    </div>
+    <table style="margin-top:28px">
+      <tr><th>System Requirements</th><th>Details</th></tr>
+      <tr><td>Operating system</td><td>Windows 10 / 11 (Windows Firewall / <code>netsh advfirewall</code>)</td></tr>
+      <tr><td>Privileges</td><td>Administrator — requested automatically on startup</td></tr>
+      <tr><td>Dependencies</td><td>None — single EXE, no runtime required</td></tr>
+      <tr><td>Network</td><td>None required — the UI is loopback-only</td></tr>
+    </table>
+  </div>
+</section>
+
+<section id="security">
+  <div class="wrap">
+    <h2>Security: Firewall Rules, Nothing Else</h2>
+    <p class="lead">The tool does exactly one thing — write and remove the Windows Firewall rules you ask for. Where it listens, who may talk to it, what it writes: every line is drawn with code, not good intentions.</p>
+    <div class="grid">
+      <div class="card"><div class="ic">📍</div><h3>Loopback Only</h3><p>The web UI is served on a random OS-assigned loopback port and never exposed to the network. It works fully offline — nothing leaves your machine.</p></div>
+      <div class="card"><div class="ic">🎟️</div><h3>One-Time Token Access</h3><p>A one-time token travels in the URL fragment (never in <code>Referer</code>, never logged) and is exchanged for a session token. <code>/api/*</code> calls without it are rejected with <code>401</code>.</p></div>
+      <div class="card"><div class="ic">🧾</div><h3>Every Rule Accounted For</h3><p>The tool only writes rules you request, each named with a timestamp, direction and executable. The cleanup panel keeps the active count honest; the action log records every netsh result.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="changelog">
+  <div class="wrap">
+    <h2>Changelog</h2>
+    <p class="lead">Full history on <a href="https://github.com/FatFatYoung/AppNetCage/releases" target="_blank" rel="noopener">GitHub Releases</a>.</p>
+    <div id="changelog-list"><p style="color:var(--muted)">Loading…</p></div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <h4>🛡️ AppNetCage</h4>
+        <p style="max-width:300px">Per-app network blocker for Windows.<br>Runs locally — your data never leaves your machine.</p>
+      </div>
+      <div>
+        <h4>Resources</h4>
+        <a href="https://github.com/FatFatYoung/AppNetCage" target="_blank" rel="noopener">GitHub Repository</a>
+        <a href="https://github.com/FatFatYoung/AppNetCage/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/FatFatYoung/AppNetCage#readme" target="_blank" rel="noopener">Documentation</a>
+      </div>
+      <div>
+        <h4>Related Projects</h4>
+        <a href="https://fatfatyoung.github.io/html-FileNest" target="_blank" rel="noopener">html-FileNest</a>
+        <a href="https://fatfatyoung.github.io/htmlFileAgent" target="_blank" rel="noopener">htmlFileAgent</a>
+      </div>
+    </div>
+    <div class="copy"><a href="https://github.com/FatFatYoung" target="_blank" rel="noopener">©FatFatYoung</a> · Hosted on GitHub Pages</div>
+  </div>
+</footer>
+
+<script>
+(function () {
+  function fmtSize(n) {
+    if (!n) return '—';
+    if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GB';
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+    return Math.round(n / 1024) + ' KB';
+  }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+
+  // latest.json: version / download / checksum data
+  fetch('latest.json', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
+    var d = (j.downloads || [])[0] || {};
+    var v = j.version || '';
+    if (v) {
+      document.getElementById('v-text').textContent = 'v' + v;
+      document.getElementById('v-table').textContent = 'v' + v;
+    }
+    if (d.size) document.getElementById('size-table').textContent = fmtSize(d.size);
+    if (d.sha256) {
+      var s = d.sha256;
+      document.getElementById('sha-line').innerHTML =
+        'SHA-256: <b>' + esc(s.slice(0, 16)) + '</b>' + esc(s.slice(16)) +
+        (j.pub_date ? '  ·  Released ' + esc(j.pub_date) : '');
+      document.getElementById('sha-table').textContent = s.slice(0, 16) + '…';
+    }
+    if (d.url) {
+      document.getElementById('dl-btn').href = d.url;
+      document.getElementById('dl-table-btn').href = d.url;
+    }
+    if (j.notes) {
+      var c = document.getElementById('changelog-list');
+      c.innerHTML = '<details open><summary>v' + esc(v) + ' <span class="date">' + esc(j.pub_date || '') + '</span></summary>' +
+        '<div class="notes">' + esc(j.notes) + '</div></details>';
+      loadHistory(v);
+    }
+  })['catch'](function () {
+    document.getElementById('sha-line').textContent = 'Manifest unavailable — please download from GitHub Releases.';
+    loadHistory('');
+  });
+
+  // changelog.json: release history
+  function loadHistory(skipVer) {
+    fetch('changelog.json', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (list) {
+      var c = document.getElementById('changelog-list');
+      var html = c.innerHTML === '' || c.textContent.indexOf('Loading') >= 0 ? '' : c.innerHTML;
+      (list || []).forEach(function (it) {
+        if (it.version === skipVer) return;
+        html += '<details><summary>v' + esc(it.version) +
+          ' <span class="date">' + esc(it.date || '') + '</span></summary>' +
+          '<div class="notes">' + esc(it.notes || '') + '</div></details>';
+      });
+      if (html) c.innerHTML = html;
+    })['catch'](function () {});
+  }
+})();
+</script>
+</body>
+</html>

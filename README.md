@@ -2,6 +2,8 @@
 
 **Per-app network blocker for Windows, managed from a local web UI.**
 
+> 🌐 **Website**: [fatfatyoung.github.io/AppNetCage](https://fatfatyoung.github.io/AppNetCage/) — downloads, changelog, and the auto-update manifest ([latest.json](https://fatfatyoung.github.io/AppNetCage/latest.json)).
+
 AppNetCage cuts individual programs off from the network. Pick an executable,
 click Block, and Windows Firewall rules are created for it — inbound and
 outbound — so that program can no longer talk to anything, while everything

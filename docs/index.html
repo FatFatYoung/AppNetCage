@@ -186,10 +186,10 @@
       <div class="card"><div class="ic">🧩</div><h3>Companion Executables Covered</h3><p>Launchers, updaters and helper processes in the same directory get rules too. Blocking is idempotent — already-blocked programs are skipped, never duplicated.</p></div>
       <div class="card"><div class="ic">🔍</div><h3>Program Discovery</h3><p>Scans installed programs (registry) and desktop shortcuts, resolves the real executables behind them, and shows each program's icon in the page.</p></div>
       <div class="card"><div class="ic">🌐</div><h3>Local Web UI</h3><p>Served on a random loopback port — never exposed to the network. Token-protected, English & Simplified Chinese, works fully offline.</p></div>
-      <div class="card"><div class="ic">🏷️</div><h3>Auditable Rule Names</h3><p>Every rule is named <code>AppBlock_<timestamp>_<program>~<out|in>~<exe></code> — sortable and individually identifiable in netsh. Legacy rules stay manageable.</p></div>
+      
       <div class="card"><div class="ic">🧹</div><h3>Cleanup Rules</h3><p>A live counter shows how many block rules are active; the cleanup panel reviews and deletes them individually or all at once.</p></div>
       <div class="card"><div class="ic">📌</div><h3>Rules Outlive the Tool</h3><p>Blocks are persistent by design — they survive exit and reboot. Shutdown warns how many stay; every action is logged to <code>%LOCALAPPDATA%\AppNetCage\appnetcage.log</code>.</p></div>
-      <div class="card"><div class="ic">⬆️</div><h3>Auto Update</h3><p>Detects new releases (30 s after start, then every 4 h), shows a banner and dialog with the release notes, and installs with SHA-256 verification and automatic rollback.</p></div>
+      
     </div>
   </div>
 </section>

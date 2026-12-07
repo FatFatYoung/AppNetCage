@@ -332,6 +332,7 @@ body{font-family:"Microsoft YaHei","Segoe UI",sans-serif;background:#f0f2f5;colo
 .header-row{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
 .header-right{display:flex;align-items:center;gap:12px}
 h1{font-size:20px;color:#1a1a2e}
+.brand{display:flex;align-items:center;min-width:0}
 .toolbar{display:flex;align-items:center;gap:10px;margin-bottom:16px;flex-wrap:wrap}
 .search-box{padding:8px 14px;border:1px solid #d0d0d0;border-radius:8px;font-size:14px;width:220px;outline:none}
 .search-box:focus{border-color:#4a9eda;box-shadow:0 0 0 2px rgba(74,158,218,0.2)}
@@ -420,8 +421,10 @@ h1{font-size:20px;color:#1a1a2e}
 <div id="main">
   <div class="main-fixed">
     <div class="header-row">
-      <h1 id="app-title"></h1>
-      <span class="ver-chip" id="ver-chip" title="Check for updates"><span id="ver-text">v</span><span class="new-dot" id="new-dot"></span></span>
+      <div class="brand">
+        <h1 id="app-title"></h1>
+        <span class="ver-chip" id="ver-chip" title="Check for updates"><span id="ver-text">v</span><span class="new-dot" id="new-dot"></span></span>
+      </div>
       <div class="header-right">
         <button class="btn btn-lang" id="btn-lang" onclick="toggleLang()"></button>
         <span class="status" id="status"></span>
